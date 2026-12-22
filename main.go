@@ -157,6 +157,14 @@ func runInteractive(cfg *config.Config) {
 	collector := NewPingCollector(enableDeprecatedMetrics, rttMetricsScale, m, cfg)
 	go watchConfig(desiredTargets, globalResolver, m, collector)
 
+	// ▼ 新增：启动 Consul 服务发现
+	if cfg.Consul != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go startConsulRefresh(ctx, cfg, desiredTargets, globalResolver, m, collector)
+	}
+	// ▲ 新增结束
+
 	startServer(collector)
 }
 
@@ -564,4 +572,62 @@ func addFlagToConfig(cfg *config.Config) {
 	if cfg.DNS.Timeout == 0 {
 		cfg.DNS.Timeout.Set(*dnsLookupTimeout)
 	}
+}
+
+
+func startConsulRefresh(ctx context.Context, cfg *config.Config, globalTargets *targets, globalResolver Resolver, monitor *mon.Monitor, collector *pingCollector) {
+	log.Infof("consul resolver starting: address=%s services=%v metaKey=%s",
+        cfg.Consul.Address, cfg.Consul.Services, cfg.Consul.MetaKey)
+	resolver, err := NewConsulResolver(
+		cfg.Consul.Address,
+		cfg.Consul.Token,
+		cfg.Consul.Services,
+		cfg.Consul.MetaKey,
+		cfg.Consul.PassingOnly,
+		cfg.Consul.RefreshInterval.Duration(),
+	)
+	if err != nil {
+		log.Errorf("init consul resolver failed: %v", err)
+		return
+	}
+
+	targetCh := resolver.Start(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case targets := <-targetCh:
+			// 将 Consul 发现的目标与当前配置合并后重建目标列表
+			log.Infof("consul targets updated: %v", targets)
+			merged := mergeConsulTargets(cfg, targets)
+			newCfg := *cfg
+			newCfg.Targets = merged
+			if err := applyConfig(globalTargets, globalResolver, &newCfg, monitor, collector); err != nil {
+				log.Errorf("apply consul targets failed: %v", err)
+			}
+		}
+	}
+}
+
+
+// mergeConsulTargets 把静态目标与 Consul 发现的目标合并，去重。
+func mergeConsulTargets(cfg *config.Config, discovered []string) []config.TargetConfig {
+	seen := make(map[string]struct{}, len(cfg.Targets)+len(discovered))
+	merged := make([]config.TargetConfig, 0, len(cfg.Targets)+len(discovered))
+
+	for _, t := range cfg.Targets {
+		if _, ok := seen[t.Addr]; ok {
+			continue
+		}
+		seen[t.Addr] = struct{}{}
+		merged = append(merged, t)
+	}
+	for _, addr := range discovered {
+		if _, ok := seen[addr]; ok {
+			continue
+		}
+		seen[addr] = struct{}{}
+		merged = append(merged, config.TargetConfig{Addr: addr})
+	}
+	return merged
 }

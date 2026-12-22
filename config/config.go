@@ -30,9 +30,19 @@ type Config struct {
 	} `yaml:"dns"`
 
 	Options struct {
-		DisableIPv6 bool `yaml:"disableIPv6"` // prohibits DNS resolved IPv6 addresses
-		DisableIPv4 bool `yaml:"disableIPv4"` // prohibits DNS resolved IPv4 addresses
+		DisableIPv6 bool `yaml:"disableIPv6"`
+		DisableIPv4 bool `yaml:"disableIPv4"`
 	} `yaml:"options"`
+
+	// ▼ 新增
+	Consul *struct {
+		Address         string   `yaml:"address"`
+		Token           string   `yaml:"token"`
+		Services        []string `yaml:"services"`
+		MetaKey         string   `yaml:"meta_key"`
+		PassingOnly     bool     `yaml:"passing_only"`
+		RefreshInterval duration `yaml:"refresh_interval"`
+	} `yaml:"consul"`
 }
 
 // UnmarshalYAML preserves whether dns.refresh was explicitly configured, since
